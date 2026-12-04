@@ -1,6 +1,6 @@
 {
   "name": "iyke-storage",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Universal zero-egress media storage client with visually-lossless client-side WebP auto-compression, blurhash generation, and Cloudflare R2 edge gateway support.",
   "author": "Alaeto Ikechukwu",
   "license": "MIT",
