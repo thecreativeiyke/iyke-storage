@@ -25,7 +25,6 @@
       "require": "./dist/index.js"
     }
   },
-  "bin": "./dist/cli.js",
   "files": [
     "dist",
     "README.md",
@@ -43,5 +42,8 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/thecreativeiyke/iyke-storage.git"
+  },
+  "bin": {
+    "iyke-storage": "dist/cli.js"
   }
 }
