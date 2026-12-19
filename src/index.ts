@@ -65,6 +65,8 @@ export interface UploadOptions extends OptimizeOptions {
   tags?: string[];
   alt?: string;
   skipOptimization?: boolean;
+  /** Replace an existing object only when explicitly set to true. */
+  overwrite?: boolean;
 }
 
 export interface UploadResult {
