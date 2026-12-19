@@ -201,7 +201,7 @@ test("uploads reject HTML, SVG, unknown content, and MIME mismatches", async () 
 });
 
 test("upload size is bounded before storage writes", async () => {
-  const env = makeEnv({ MAX_UPLOAD_BYTES: "8" });
+  const env = makeEnv({ MAX_UPLOAD_BYTES: "12" });
   const { data } = await createKey(env, { permissions: ["write"] });
   const response = await request(env, "/v1/upload", {
     method: "POST",
