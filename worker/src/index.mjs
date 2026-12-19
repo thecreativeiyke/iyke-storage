@@ -28,13 +28,15 @@ function isRootAdmin(request, env) {
   const authHeader = request.headers.get("Authorization");
   const configuredSecret = env.ROOT_ADMIN_SECRET_V2;
   if (!configuredSecret || !authHeader || !authHeader.startsWith("Bearer ")) return false;
-  if (authHeader && authHeader.startsWith("Bearer ")) {
-    const token = authHeader.substring(7).trim();
-    if (token === configuredSecret) {
-      return true;
-    }
+  const token = authHeader.substring(7).trim();
+  const expectedBytes = new TextEncoder().encode(configuredSecret);
+  const tokenBytes = new TextEncoder().encode(token);
+  let mismatch = expectedBytes.length ^ tokenBytes.length;
+  const length = Math.max(expectedBytes.length, tokenBytes.length);
+  for (let i = 0; i < length; i++) {
+    mismatch |= (expectedBytes[i] || 0) ^ (tokenBytes[i] || 0);
   }
-  return false;
+  return mismatch === 0;
 }
 __name(isRootAdmin, "isRootAdmin");
 async function authenticate(request, env, ctx) {
@@ -157,18 +159,32 @@ async function handleAdminCreateKey(request, env) {
   } catch {
     return jsonResponse({ success: false, error: "Invalid JSON body" }, 400);
   }
-  const project = (body.project || "").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "");
-  const name = (body.name || "").trim();
+  const rawProject = typeof body.project === "string" ? body.project.trim().toLowerCase() : "";
+  const project = rawProject;
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (!/^[a-z0-9][a-z0-9_-]{1,62}$/.test(project)) {
+    return jsonResponse({ success: false, error: "Project must be 2-63 characters: lowercase letters, numbers, dashes, underscores; it must start with a letter or number" }, 400);
+  }
+  if (!name || name.length > 100) {
+    return jsonResponse({ success: false, error: "Key name must be between 1 and 100 characters" }, 400);
+  }
   const validPermissions = new Set(["read", "write", "delete"]);
   const permissions = body.permissions;
   const allowedFolders = body.allowedFolders;
   if (!Array.isArray(permissions) || permissions.length === 0 || permissions.some((p) => typeof p !== "string" || !validPermissions.has(p)) || new Set(permissions).size !== permissions.length) {
     return jsonResponse({ success: false, error: "permissions must be a non-empty unique list containing only read, write, or delete" }, 400);
   }
-  if (!Array.isArray(allowedFolders) || allowedFolders.length === 0 || allowedFolders.some((f) => typeof f !== "string" || (f !== "*" && !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(f))) || new Set(allowedFolders).size !== allowedFolders.length) {
+  if (!Array.isArray(allowedFolders) || allowedFolders.length === 0 || allowedFolders.some((f) => typeof f !== "string" || (f !== "*" && !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(f))) || new Set(allowedFolders).size !== allowedFolders.length || (allowedFolders.includes("*") && allowedFolders.length !== 1)) {
     return jsonResponse({ success: false, error: "allowedFolders must be a non-empty unique list of valid folder names; use * only when unrestricted access is intended" }, 400);
   }
   const cdnHost = body.cdnHost ? String(body.cdnHost).trim() : void 0;
+  if (cdnHost) {
+    try {
+      if (new URL(cdnHost).protocol !== "https:") throw new Error("HTTPS required");
+    } catch {
+      return jsonResponse({ success: false, error: "cdnHost must be a valid HTTPS URL" }, 400);
+    }
+  }
   if (!project) {
     return jsonResponse({ success: false, error: "Project name is required (alphanumeric, dashes, underscores)" }, 400);
   }
@@ -344,7 +360,10 @@ async function handleUpload(request, env, scope) {
       403
     );
   }
-  const cleanFilename = filename.toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/-+/g, "-");
+  const cleanFilename = String(filename).toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/-+/g, "-");
+  if (!cleanFilename || cleanFilename === "." || cleanFilename === "..") {
+    return jsonResponse({ success: false, error: "Invalid filename" }, 400);
+  }
   const objectKey = `${scope.project}/${sanitizedFolder}/${cleanFilename}`;
   const customMetadata = {
     project: scope.project,
