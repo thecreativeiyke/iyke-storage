@@ -234,3 +234,25 @@ test("revoking a valid key removes its authentication record", async () => {
   });
   assert.equal(use.status, 401);
 });
+
+test("admin listing tolerates malformed KV index contents", async () => {
+  const env = makeEnv();
+  await env.STORAGE_KEYS_KV.put("keys:index", "{not-json");
+  const response = await request(env, "/v1/admin/keys", {
+    headers: { Authorization: "Bearer test-root-secret-not-for-production" },
+  });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.deepEqual(data.keys, []);
+});
+
+test("admin listing ignores non-object index entries", async () => {
+  const env = makeEnv();
+  await env.STORAGE_KEYS_KV.put("keys:index", JSON.stringify([null, "bad", 42]));
+  const response = await request(env, "/v1/admin/keys", {
+    headers: { Authorization: "Bearer test-root-secret-not-for-production" },
+  });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.deepEqual(data.keys, []);
+});
