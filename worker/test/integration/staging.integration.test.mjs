@@ -35,6 +35,7 @@ const workflowId = (process.env.CIRCLE_WORKFLOW_ID ?? process.env.CIRCLE_BUILD_N
   .replace(/[^a-z0-9]/g, "")
   .slice(0, 20);
 const project = `ci${workflowId}`.slice(0, 63);
+const keyName = `circleci-${workflowId}`;
 const folder = "integration";
 const filenames = ["first.png", "second.png"];
 const expectedObjectKeys = filenames.map((name) => `${project}/${folder}/${name}`);
@@ -42,7 +43,7 @@ const adminHeaders = {
   Authorization: `Bearer ${adminSecret}`,
   "Content-Type": "application/json",
 };
-const state = { keyId: null, apiKey: null, created: false };
+const state = { keyId: null, apiKey: null };
 
 async function request(path, options = {}) {
   return fetch(`${BASE}${path}`, {
@@ -165,7 +166,7 @@ test("deployed staging Worker performs real R2 and KV operations", async () => {
       headers: adminHeaders,
       body: JSON.stringify({
         project,
-        name: `circleci-${workflowId}`,
+        name: keyName,
         permissions: ["read", "write", "delete"],
         allowedFolders: [folder],
       }),
