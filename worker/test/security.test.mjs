@@ -60,7 +60,7 @@ test("admin endpoints reject requests without the configured root secret", async
 test("admin endpoints reject the former hardcoded root credential", async () => {
   const env = makeEnv();
   const response = await request(env, "/v1/admin/keys", {
-    headers: { Authorization: "Bearer ik_root_master_7f8e9a2b1c4d" },
+    headers: { Authorization: "Bearer retired-root-credential" },
   });
   assert.equal(response.status, 401);
 });
@@ -68,7 +68,7 @@ test("admin endpoints reject the former hardcoded root credential", async () => 
 test("the former development master API key is no longer accepted", async () => {
   const env = makeEnv();
   const response = await request(env, "/v1/files", {
-    headers: { Authorization: "Bearer ik_live_portfolio_master" },
+    headers: { Authorization: "Bearer retired-dev-master-key" },
   });
   assert.equal(response.status, 401);
 });
