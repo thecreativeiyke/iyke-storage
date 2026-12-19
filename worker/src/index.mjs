@@ -212,7 +212,8 @@ async function handleAdminCreateKey(request, env) {
   let indexList = [];
   if (indexStr) {
     try {
-      indexList = JSON.parse(indexStr);
+      const parsedIndex = JSON.parse(indexStr);
+      indexList = Array.isArray(parsedIndex) ? parsedIndex : [];
     } catch {
     }
   }
@@ -248,7 +249,8 @@ async function handleAdminListKeys(env) {
   let indexList = [];
   if (indexStr) {
     try {
-      indexList = JSON.parse(indexStr);
+      const parsedIndex = JSON.parse(indexStr);
+      indexList = Array.isArray(parsedIndex) ? parsedIndex : [];
     } catch {
     }
   }
@@ -278,7 +280,8 @@ async function handleAdminRevokeKey(env, keyId) {
   let indexList = [];
   if (indexStr) {
     try {
-      indexList = JSON.parse(indexStr);
+      const parsedIndex = JSON.parse(indexStr);
+      indexList = Array.isArray(parsedIndex) ? parsedIndex : [];
     } catch {
     }
   }
