@@ -19,7 +19,7 @@ Uploading heavy images (10MB–25MB camera shots or PNG mockups) over mobile net
 - **📏 Intrinsic Metadata**: Extracts exact `width`, `height`, and `aspectRatio` for zero Cumulative Layout Shift (CLS).
 - **🌀 Instant Progressive Blur**: Auto-generates a tiny base64 placeholder (`blurDataURL`) for instant loading skeletons.
 - **🛡️ Format-Aware Protection**: Vectors (SVG), videos (MP4, WebM), animated GIFs, PDFs, and fonts bypass lossy compression automatically.
-- **☁️ Zero Egress Fees**: Native Cloudflare R2 edge gateway with 1-year immutable caching.
+- **☁️ Zero Egress Fees**: Native Cloudflare R2 edge gateway with short-lived public CDN caching; uploads are create-only unless replacement is explicitly requested.
 - **🔑 Dynamic Edge API Keys**: Project-scoped API keys stored as SHA-256 hashes in Cloudflare KV.
 
 ---
