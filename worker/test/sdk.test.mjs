@@ -43,12 +43,13 @@ test("SDK sends overwrite only when explicitly requested", async () => {
   }
 });
 
-test("SDK reports non-JSON gateway responses with HTTP status", async () => {
+test("SDK reports non-JSON gateway responses with HTTP status for list and delete", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response("<html>proxy error</html>", { status: 502 });
   try {
     const client = createStorageClient({ gatewayUrl: "https://gateway.example", apiKey: "scoped-key" });
     await assert.rejects(() => client.listFiles(), /invalid JSON response \(HTTP 502\)/);
+    await assert.rejects(() => client.deleteFile("demo/images/a.png"), /invalid JSON response \(HTTP 502\)/);
   } finally {
     globalThis.fetch = originalFetch;
   }
