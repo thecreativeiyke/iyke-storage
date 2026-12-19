@@ -74,7 +74,7 @@ const MULTIPART_OVERHEAD_BYTES = 128 * 1024;
 const PERMISSIONS = new Set<Permission>(["read", "write", "delete"]);
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, HEAD, POST, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization, x-api-key, x-folder, x-filename, x-tags, x-alt, x-width, x-height, x-blur, x-overwrite",
   "Access-Control-Max-Age": "86400",
 };
@@ -298,7 +298,7 @@ async function handleUpload(request: Request, env: Env, scope: Scope): Promise<R
   if (!folderAllowed(scope, normalizedFolder)) return fail("Folder is outside this API key's allowed scope", 403);
 
   const cleanFilename = filename.toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/-+/g, "-");
-  if (!cleanFilename || cleanFilename === "." || cleanFilename === ".." || cleanFilename.length > 255) {
+  if (!cleanFilename || cleanFilename.startsWith(".") || cleanFilename === "." || cleanFilename === ".." || cleanFilename.length > 255) {
     return fail("Invalid filename", 400);
   }
   for (const [value, max, field] of [[tags, 512, "tags"], [alt, 512, "alt"], [width, 8, "width"], [height, 8, "height"], [blurDataURL, 4096, "blurDataURL"]] as const) {
@@ -414,7 +414,10 @@ async function handleCdn(request: Request, env: Env, encodedKey: string): Promis
   if (segments.length < 3 || segments.some((part) => !/^[a-z0-9][a-z0-9._-]{0,254}$/.test(part))) {
     return new Response("Not Found", { status: 404 });
   }
-  const object = await env.STORAGE_BUCKET.get(key);
+  // HEAD must not retrieve or stream the object's body from R2.
+  const object = request.method === "HEAD"
+    ? await env.STORAGE_BUCKET.head(key)
+    : await env.STORAGE_BUCKET.get(key);
   if (!object) return new Response("Asset Not Found", { status: 404, headers: CORS_HEADERS });
   const headers = new Headers();
   object.writeHttpMetadata(headers);
