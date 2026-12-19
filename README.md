@@ -5,7 +5,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue.svg?style=flat-square)](https://www.typescriptlang.org/)
 [![Zero Egress](https://img.shields.io/badge/Zero_Egress_Fees-Cloudflare_R2-orange.svg?style=flat-square)](https://www.cloudflare.com/developer-platform/r2/)
 
-Universal zero-egress media storage client with **visually-lossless client-side WebP auto-compression**, progressive **blurhash generation**, intrinsic dimension extraction, and **Cloudflare R2 + Workers KV edge gateway** support.
+Universal zero-egress media storage client with **visually-lossless client-side WebP auto-compression**, tiny WebP blur-placeholder generation, intrinsic dimension extraction, and **Cloudflare R2 + Workers KV edge gateway** support.
 
 ---
 
@@ -20,7 +20,7 @@ Uploading heavy images (10MB–25MB camera shots or PNG mockups) over mobile net
 - **🌀 Instant Progressive Blur**: Auto-generates a tiny base64 placeholder (`blurDataURL`) for instant loading skeletons.
 - **🛡️ Format-Aware Protection**: Vectors (SVG), videos (MP4, WebM), animated GIFs, PDFs, and fonts bypass lossy compression automatically.
 - **☁️ Zero Egress Fees**: Native Cloudflare R2 edge gateway with 1-year immutable caching.
-- **🔑 Dynamic Edge API Keys**: Project-isolated keys hashed with SHA-256 and resolved at 300+ global Cloudflare KV edge locations.
+- **🔑 Dynamic Edge API Keys**: Project-scoped API keys stored as SHA-256 hashes in Cloudflare KV.
 
 ---
 
@@ -46,11 +46,12 @@ Initialize the storage client with your gateway URL and project API key:
 import { createStorageClient } from "iyke-storage";
 
 const storage = createStorageClient({
-  gatewayUrl: process.env.NEXT_PUBLIC_STORAGE_GATEWAY_URL!,
-  apiKey: process.env.NEXT_PUBLIC_STORAGE_API_KEY!,
+  gatewayUrl: process.env.STORAGE_GATEWAY_URL!,
+  // Keep API credentials server-side. Never use NEXT_PUBLIC_ or expose this key in browser bundles.
+  apiKey: process.env.STORAGE_API_KEY!,
 });
 
-// Upload a user-selected File:
+// Inside a server-side route/action, after receiving the File from the browser:
 async function handleUpload(file: File) {
   const result = await storage.upload(file, {
     folder: "projects",
@@ -95,13 +96,16 @@ async function onFileSelected(file: File) {
 `iyke-storage` comes with an official command line tool:
 
 ```bash
+# Set the administrator secret locally; never commit it or paste it into source control.
+export STORAGE_ROOT_SECRET="(load securely from your local secret store)"
+
 # List all active project keys
 npx iyke-storage keys list
 
 # Generate a new project-scoped key for a new SaaS or mobile app
-npx iyke-storage keys create --project my-new-saas --name "Mobile App Client"
+npx iyke-storage keys create --project my-new-saas --name "Mobile App Client" --permissions read,write --folders uploads
 
-# Revoke an API key globally in milliseconds
+# Revoke a project API key
 npx iyke-storage keys revoke key_7a8f1234
 
 # Upload any asset directly from your terminal
@@ -109,6 +113,14 @@ npx iyke-storage upload ./screenshot.png --folder brand
 ```
 
 ---
+
+## 🔐 Credential handling
+
+- Project API keys belong in server-side environment variables or a secret manager. Never use `NEXT_PUBLIC_*`, `VITE_*`, or another browser-exposed variable for a storage credential.
+- The CLI administrator commands require `STORAGE_ROOT_SECRET`. It must match the Worker's `ROOT_ADMIN_SECRET_V2` secret binding. Do not commit either value.
+- The CLI upload command requires a scoped project key. Prefer `STORAGE_API_KEY`; the optional `--key` argument may be exposed in shell history or process listings.
+- New project keys default to read-only access to the `general` folder. Grant write/delete permissions and additional folders explicitly.
+- API keys must be sent in an Authorization Bearer header, not in query strings.
 
 ## ⚙️ Configuration Reference
 
