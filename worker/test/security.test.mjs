@@ -31,7 +31,14 @@ function makeEnv(overrides = {}) {
     },
     async head(key) {
       const item = objects.get(key);
-      return item ? { key, size: item.bytes.byteLength } : null;
+      if (!item) return null;
+      return {
+        key, size: item.bytes.byteLength, etag: "etag", httpEtag: '"etag"',
+        uploaded: new Date(item.metadata.uploadedAt),
+        httpMetadata: { contentType: item.contentType },
+        customMetadata: item.metadata,
+        writeHttpMetadata(headers) { headers.set("Content-Type", item.contentType); },
+      };
     },
     async put(key, value, options = {}) {
       if (options.onlyIf?.etagDoesNotMatch === "*" && objects.has(key)) return null;
