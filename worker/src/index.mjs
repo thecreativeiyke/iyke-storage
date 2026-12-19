@@ -347,7 +347,7 @@ async function handleUpload(request, env, scope) {
   if (!fileBuffer || fileBuffer.byteLength === 0) {
     return jsonResponse({ success: false, error: "Empty file received" }, 400);
   }
-  const sanitizedFolder = String(folder).replace(/^\\/+|\\/+$/g, "").toLowerCase();
+  const sanitizedFolder = String(folder).replace(/^\/+|\/+$/g, "").toLowerCase();
   const folderSegments = sanitizedFolder.split("/");
   if (!sanitizedFolder || sanitizedFolder.length > 256 || folderSegments.some((part) => !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(part))) {
     return jsonResponse({ success: false, error: "Invalid folder path" }, 400);
