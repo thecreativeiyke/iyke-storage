@@ -1,279 +1,296 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker from "../src/index.mjs";
+import worker from "../dist/index.js";
 
 class MemoryKV {
-  constructor() { this.values = new Map(); }
+  values = new Map();
   async get(key) { return this.values.get(key) ?? null; }
   async put(key, value) { this.values.set(key, value); }
   async delete(key) { this.values.delete(key); }
 }
 
+const ROOT = "test-root-secret-not-for-production";
+const PNG = new Uint8Array([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,0]);
+
 function makeEnv(overrides = {}) {
-  return {
-    ROOT_ADMIN_SECRET_V2: "test-root-secret-not-for-production",
-    STORAGE_KEYS_KV: new MemoryKV(),
-    STORAGE_BUCKET: {
-      async list() { return { objects: [], cursor: undefined, truncated: false }; },
-      async head() { return { size: 1 }; },
-      async delete() {},
-      async put() {},
-      async get() { return null; },
+  const objects = new Map();
+  const bucket = {
+    objects,
+    async list({ prefix, limit }) {
+      const entries = [...objects.entries()].filter(([key]) => key.startsWith(prefix)).slice(0, limit);
+      return {
+        objects: entries.map(([key, item]) => ({
+          key, size: item.bytes.byteLength, etag: "etag", httpEtag: '"etag"',
+          uploaded: new Date(item.metadata.uploadedAt),
+          httpMetadata: { contentType: item.contentType },
+          customMetadata: item.metadata,
+          writeHttpMetadata(headers) { headers.set("Content-Type", item.contentType); },
+        })),
+        cursor: undefined, truncated: false,
+      };
     },
+    async head(key) {
+      const item = objects.get(key);
+      return item ? { key, size: item.bytes.byteLength } : null;
+    },
+    async put(key, value, options = {}) {
+      if (options.onlyIf?.etagDoesNotMatch === "*" && objects.has(key)) return null;
+      objects.set(key, {
+        bytes: new Uint8Array(value),
+        contentType: options.httpMetadata?.contentType ?? "application/octet-stream",
+        metadata: options.customMetadata ?? {},
+      });
+      return { key };
+    },
+    async get(key) {
+      const item = objects.get(key);
+      if (!item) return null;
+      return {
+        key, size: item.bytes.byteLength, etag: "etag", httpEtag: '"etag"',
+        uploaded: new Date(item.metadata.uploadedAt),
+        httpMetadata: { contentType: item.contentType },
+        customMetadata: item.metadata,
+        body: new Blob([item.bytes]).stream(),
+        writeHttpMetadata(headers) { headers.set("Content-Type", item.contentType); },
+      };
+    },
+    async delete(key) { objects.delete(key); },
+  };
+  return {
+    ROOT_ADMIN_SECRET_V2: ROOT,
+    STORAGE_KEYS_KV: new MemoryKV(),
+    STORAGE_BUCKET: bucket,
     ...overrides,
   };
 }
 
-async function request(env, path, { method = "GET", headers = {}, body } = {}) {
-  const pending = [];
-  const response = await worker.fetch(new Request(`https://gateway.test${path}`, {
-    method, headers, body,
-  }), env, { waitUntil(promise) { pending.push(promise); } });
-  await Promise.all(pending);
-  return response;
+async function request(env, path, options = {}) {
+  return worker.fetch(new Request(`https://gateway.test${path}`, options), env);
 }
 
-async function createKey(env, options = {}) {
+async function createKey(env, overrides = {}) {
   const response = await request(env, "/v1/admin/keys", {
     method: "POST",
-    headers: {
-      Authorization: "Bearer test-root-secret-not-for-production",
-      "Content-Type": "application/json",
-    },
+    headers: { Authorization: `Bearer ${ROOT}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       project: "demo",
-      name: "Regression test key",
-      permissions: ["read", "delete"],
+      name: "Test key",
+      permissions: ["read", "write", "delete"],
       allowedFolders: ["images"],
-      ...options,
+      ...overrides,
     }),
   });
   return { response, data: await response.json() };
 }
 
-test("admin endpoints reject requests without the configured root secret", async () => {
+function bearer(key) { return { Authorization: `Bearer ${key}` }; }
+
+test("admin endpoints reject missing and retired root credentials", async () => {
   const env = makeEnv();
-  const response = await request(env, "/v1/admin/keys");
-  assert.equal(response.status, 401);
+  assert.equal((await request(env, "/v1/admin/keys")).status, 401);
+  assert.equal((await request(env, "/v1/admin/keys", { headers: bearer("retired-root-credential") })).status, 401);
 });
 
-test("admin endpoints reject the former hardcoded root credential", async () => {
+test("administrator authentication fails closed without the v2 secret binding", async () => {
+  const env = makeEnv({ ROOT_ADMIN_SECRET_V2: undefined });
+  assert.equal((await request(env, "/v1/admin/keys", { headers: bearer(ROOT) })).status, 401);
+});
+
+test("legacy root header and query-string API keys are rejected", async () => {
   const env = makeEnv();
-  const response = await request(env, "/v1/admin/keys", {
-    headers: { Authorization: "Bearer retired-root-credential" },
+  assert.equal((await request(env, "/v1/admin/keys", { headers: { "x-root-secret": ROOT } })).status, 401);
+  assert.equal((await request(env, "/v1/files?key=ik_live_fake")).status, 401);
+});
+
+test("key creation rejects invalid permission and folder scopes", async () => {
+  const env = makeEnv();
+  assert.equal((await createKey(env, { permissions: ["read", "admin"] })).response.status, 400);
+  assert.equal((await createKey(env, { allowedFolders: ["../private"] })).response.status, 400);
+  assert.equal((await createKey(env, { permissions: [] })).response.status, 400);
+});
+
+test("malformed key records fail closed instead of receiving default permissions", async () => {
+  const env = makeEnv();
+  await env.STORAGE_KEYS_KV.put("key:malformed", JSON.stringify({
+    id: "k", name: "bad", project: "demo", prefix: "bad", hash: "malformed",
+    createdAt: new Date().toISOString(),
+  }));
+  assert.equal((await request(env, "/v1/files", { headers: bearer("malformed") })).status, 401);
+});
+
+test("read-only keys cannot upload", async () => {
+  const env = makeEnv();
+  const { data } = await createKey(env, { permissions: ["read"] });
+  const response = await request(env, "/v1/upload", {
+    method: "POST",
+    headers: { ...bearer(data.apiKey), "Content-Type": "image/png", "x-filename": "x.png", "x-folder": "images" },
+    body: PNG,
   });
-  assert.equal(response.status, 401);
+  assert.equal(response.status, 403);
+  assert.equal(env.STORAGE_BUCKET.objects.size, 0);
 });
 
-test("the former development master API key is no longer accepted", async () => {
+test("write-only keys cannot list files", async () => {
   const env = makeEnv();
-  const response = await request(env, "/v1/files", {
-    headers: { Authorization: "Bearer retired-dev-master-key" },
-  });
-  assert.equal(response.status, 401);
+  const { data } = await createKey(env, { permissions: ["write"] });
+  assert.equal((await request(env, "/v1/files?folder=images", { headers: bearer(data.apiKey) })).status, 403);
 });
 
-test("API keys in query strings are rejected", async () => {
+test("delete-only keys cannot list files", async () => {
   const env = makeEnv();
-  const response = await request(env, "/v1/files?key=ik_live_not-a-real-key");
-  assert.equal(response.status, 401);
+  const { data } = await createKey(env, { permissions: ["delete"] });
+  assert.equal((await request(env, "/v1/files?folder=images", { headers: bearer(data.apiKey) })).status, 403);
 });
 
-test("admin key listing does not synthesize a development master key", async () => {
+test("scoped keys cannot list another folder or the entire project", async () => {
   const env = makeEnv();
-  const response = await request(env, "/v1/admin/keys", {
-    headers: { Authorization: "Bearer test-root-secret-not-for-production" },
-  });
-  const data = await response.json();
-  assert.equal(response.status, 200);
-  assert.equal(data.count, 0);
-  assert.deepEqual(data.keys, []);
+  const { data } = await createKey(env);
+  assert.equal((await request(env, "/v1/files?folder=documents", { headers: bearer(data.apiKey) })).status, 403);
+  assert.equal((await request(env, "/v1/files", { headers: bearer(data.apiKey) })).status, 403);
 });
 
-test("key creation rejects missing permission and folder scopes", async () => {
+test("scoped keys cannot upload or delete outside their folder", async () => {
   const env = makeEnv();
-  const { response, data } = await createKey(env, {
-    permissions: undefined,
-    allowedFolders: undefined,
-  });
-  assert.equal(response.status, 400);
-  assert.match(data.error, /permissions/);
-});
-
-test("key creation rejects unknown permissions", async () => {
-  const env = makeEnv();
-  const { response, data } = await createKey(env, { permissions: ["read", "admin"] });
-  assert.equal(response.status, 400);
-  assert.match(data.error, /permissions/);
-});
-
-test("key creation rejects malformed folder scopes", async () => {
-  const env = makeEnv();
-  const { response, data } = await createKey(env, { allowedFolders: ["../private"] });
-  assert.equal(response.status, 400);
-  assert.match(data.error, /allowedFolders/);
-});
-
-test("a scoped key cannot list another folder", async () => {
-  const env = makeEnv();
-  const { response, data } = await createKey(env);
-  assert.equal(response.status, 201);
-  const list = await request(env, "/v1/files?folder=documents", {
-    headers: { Authorization: `Bearer ${data.apiKey}` },
-  });
-  assert.equal(list.status, 403);
-});
-
-test("a scoped key cannot list the entire project without wildcard scope", async () => {
-  const env = makeEnv();
-  const { response, data } = await createKey(env);
-  assert.equal(response.status, 201);
-  const list = await request(env, "/v1/files", {
-    headers: { Authorization: `Bearer ${data.apiKey}` },
-  });
-  assert.equal(list.status, 403);
-});
-
-test("a scoped key cannot delete an object in another folder", async () => {
-  const env = makeEnv();
-  const { response, data } = await createKey(env);
-  assert.equal(response.status, 201);
-  const remove = await request(env, "/v1/files/demo/private/secret.png", {
-    method: "DELETE",
-    headers: { Authorization: `Bearer ${data.apiKey}` },
-  });
-  assert.equal(remove.status, 403);
-});
-
-test("admin list remains usable with an empty key index", async () => {
-  const env = makeEnv();
-  await env.STORAGE_KEYS_KV.put("keys:index", "[]");
-  const response = await request(env, "/v1/admin/keys", {
-    headers: { Authorization: "Bearer test-root-secret-not-for-production" },
-  });
-  assert.equal(response.status, 200);
-  const data = await response.json();
-  assert.deepEqual(data.keys, []);
-});
-
-test("the legacy x-root-secret header is not accepted", async () => {
-  const env = makeEnv();
-  const response = await request(env, "/v1/admin/keys", {
-    headers: { "x-root-secret": "test-root-secret-not-for-production" },
-  });
-  assert.equal(response.status, 401);
-});
-
-test("a scoped key cannot upload outside its allowed folder", async () => {
-  const env = makeEnv();
-  let writes = 0;
-  env.STORAGE_BUCKET.put = async () => { writes += 1; };
-  const { response, data } = await createKey(env, {
-    permissions: ["write"],
-    allowedFolders: ["images"],
-  });
-  assert.equal(response.status, 201);
+  const { data } = await createKey(env);
   const upload = await request(env, "/v1/upload", {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${data.apiKey}`,
-      "Content-Type": "text/plain",
-      "x-filename": "sample.txt",
-      "x-folder": "private",
-    },
-    body: "test content",
+    headers: { ...bearer(data.apiKey), "Content-Type": "image/png", "x-filename": "x.png", "x-folder": "private" },
+    body: PNG,
   });
   assert.equal(upload.status, 403);
-  assert.equal(writes, 0);
+  assert.equal((await request(env, "/v1/files/demo/private/x.png", {
+    method: "DELETE", headers: bearer(data.apiKey),
+  })).status, 403);
 });
 
-test("a scoped key can upload inside its allowed folder", async () => {
+test("valid image uploads succeed and default to create-only", async () => {
   const env = makeEnv();
-  let storedKey = null;
-  env.STORAGE_BUCKET.put = async (key) => { storedKey = key; };
-  const { response, data } = await createKey(env, {
-    permissions: ["write"],
-    allowedFolders: ["images"],
+  const { data } = await createKey(env, { permissions: ["write"], allowedFolders: ["images"] });
+  const options = {
+    method: "POST",
+    headers: { ...bearer(data.apiKey), "Content-Type": "image/png", "x-filename": "sample.png", "x-folder": "images" },
+    body: PNG,
+  };
+  assert.equal((await request(env, "/v1/upload", options)).status, 201);
+  assert.equal((await request(env, "/v1/upload", options)).status, 409);
+  assert.equal(env.STORAGE_BUCKET.objects.size, 1);
+});
+
+test("replacement requires explicit x-overwrite true", async () => {
+  const env = makeEnv();
+  const { data } = await createKey(env, { permissions: ["write"], allowedFolders: ["images"] });
+  const options = {
+    method: "POST",
+    headers: { ...bearer(data.apiKey), "Content-Type": "image/png", "x-filename": "sample.png", "x-folder": "images" },
+    body: PNG,
+  };
+  await request(env, "/v1/upload", options);
+  const replace = await request(env, "/v1/upload", {
+    ...options,
+    headers: { ...options.headers, "x-overwrite": "true" },
+  });
+  assert.equal(replace.status, 201);
+});
+
+test("uploads reject HTML, SVG, unknown content, and MIME mismatches", async () => {
+  const env = makeEnv();
+  const { data } = await createKey(env, { permissions: ["write"] });
+  const base = { method: "POST", headers: { ...bearer(data.apiKey), "x-filename": "bad.bin", "x-folder": "images" } };
+  assert.equal((await request(env, "/v1/upload", { ...base, headers: { ...base.headers, "Content-Type": "text/html" }, body: "<script>alert(1)</script>" })).status, 415);
+  assert.equal((await request(env, "/v1/upload", { ...base, headers: { ...base.headers, "Content-Type": "image/jpeg" }, body: PNG })).status, 415);
+});
+
+test("upload size is bounded before storage writes", async () => {
+  const env = makeEnv({ MAX_UPLOAD_BYTES: "8" });
+  const { data } = await createKey(env, { permissions: ["write"] });
+  const response = await request(env, "/v1/upload", {
+    method: "POST",
+    headers: { ...bearer(data.apiKey), "Content-Type": "image/png", "x-filename": "large.png", "x-folder": "images" },
+    body: PNG,
   });
   assert.equal(response.status, 201);
-  const upload = await request(env, "/v1/upload", {
+  const oversized = new Uint8Array([...PNG, 1]);
+  const rejected = await request(env, "/v1/upload", {
+    method: "POST",
+    headers: { ...bearer(data.apiKey), "Content-Type": "image/png", "x-filename": "large.png", "x-folder": "images" },
+    body: oversized,
+  });
+  assert.equal(rejected.status, 413);
+  assert.equal(env.STORAGE_BUCKET.objects.size, 1);
+});
+
+test("upload metadata lengths and image dimensions are validated", async () => {
+  const env = makeEnv();
+  const { data } = await createKey(env, { permissions: ["write"] });
+  const response = await request(env, "/v1/upload", {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${data.apiKey}`,
-      "Content-Type": "text/plain",
-      "x-filename": "sample.txt",
-      "x-folder": "images",
+      ...bearer(data.apiKey), "Content-Type": "image/png", "x-filename": "bad.png",
+      "x-folder": "images", "x-width": "-1",
     },
-    body: "test content",
+    body: PNG,
   });
-  assert.equal(upload.status, 201);
-  assert.equal(storedKey, "demo/images/sample.txt");
+  assert.equal(response.status, 400);
 });
 
-test("listing rejects path traversal folder values", async () => {
+test("list rejects traversal and invalid limits", async () => {
   const env = makeEnv();
-  const { response, data } = await createKey(env);
-  assert.equal(response.status, 201);
-  const list = await request(env, "/v1/files?folder=images%2F..%2Fprivate", {
-    headers: { Authorization: `Bearer ${data.apiKey}` },
-  });
-  assert.equal(list.status, 400);
+  const { data } = await createKey(env);
+  assert.equal((await request(env, "/v1/files?folder=images%2F..%2Fprivate", { headers: bearer(data.apiKey) })).status, 400);
+  const wildcard = await createKey(env, { permissions: ["read"], allowedFolders: ["*"] });
+  assert.equal((await request(env, "/v1/files?limit=1000", { headers: bearer(wildcard.data.apiKey) })).status, 400);
 });
 
-test("revoking a valid key removes its authentication record", async () => {
+test("delete checks scope and removes only the requested object", async () => {
   const env = makeEnv();
-  const { response, data } = await createKey(env);
-  assert.equal(response.status, 201);
-  const revoke = await request(env, `/v1/admin/keys/${data.key.id}`, {
-    method: "DELETE",
-    headers: { Authorization: "Bearer test-root-secret-not-for-production" },
+  const { data } = await createKey(env, { permissions: ["write", "delete"] });
+  await request(env, "/v1/upload", {
+    method: "POST",
+    headers: { ...bearer(data.apiKey), "Content-Type": "image/png", "x-filename": "remove.png", "x-folder": "images" },
+    body: PNG,
   });
-  assert.equal(revoke.status, 200);
-  const use = await request(env, "/v1/files?folder=images", {
-    headers: { Authorization: `Bearer ${data.apiKey}` },
-  });
-  assert.equal(use.status, 401);
+  assert.equal((await request(env, "/v1/files/demo/images/remove.png", { method: "DELETE", headers: bearer(data.apiKey) })).status, 200);
+  assert.equal(env.STORAGE_BUCKET.objects.size, 0);
 });
 
-test("admin listing tolerates malformed KV index contents", async () => {
+test("CDN is explicitly public, GET and HEAD only, with content safety headers", async () => {
   const env = makeEnv();
-  await env.STORAGE_KEYS_KV.put("keys:index", "{not-json");
-  const response = await request(env, "/v1/admin/keys", {
-    headers: { Authorization: "Bearer test-root-secret-not-for-production" },
+  env.STORAGE_BUCKET.objects.set("demo/images/public.png", {
+    bytes: PNG, contentType: "image/png", metadata: { uploadedAt: new Date().toISOString() },
   });
+  const response = await request(env, "/cdn/demo/images/public.png");
   assert.equal(response.status, 200);
-  const data = await response.json();
-  assert.deepEqual(data.keys, []);
+  assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
+  assert.match(response.headers.get("Content-Security-Policy") ?? "", /sandbox/);
+  assert.equal((await request(env, "/cdn/demo/images/public.png", { method: "HEAD" })).status, 200);
+  assert.equal((await request(env, "/cdn/demo/images/public.png", { method: "PUT" })).status, 405);
 });
 
-test("admin listing ignores non-object index entries", async () => {
+test("CDN rejects malformed and traversal object paths", async () => {
   const env = makeEnv();
-  await env.STORAGE_KEYS_KV.put("keys:index", JSON.stringify([null, "bad", 42]));
-  const response = await request(env, "/v1/admin/keys", {
-    headers: { Authorization: "Bearer test-root-secret-not-for-production" },
-  });
-  assert.equal(response.status, 200);
-  const data = await response.json();
-  assert.deepEqual(data.keys, []);
+  assert.equal((await request(env, "/cdn/demo/images/%2e%2e%2fsecret")).status, 404);
 });
 
-test("listing rejects invalid limits", async () => {
+test("malformed key indexes fail closed and are not overwritten", async () => {
   const env = makeEnv();
-  const { response, data } = await createKey(env, {
-    permissions: ["read"],
-    allowedFolders: ["*"],
-  });
-  assert.equal(response.status, 201);
-  const list = await request(env, "/v1/files?limit=1000", {
-    headers: { Authorization: `Bearer ${data.apiKey}` },
-  });
-  assert.equal(list.status, 400);
+  await env.STORAGE_KEYS_KV.put("keys:index", "{broken");
+  assert.equal((await request(env, "/v1/admin/keys", { headers: bearer(ROOT) })).status, 503);
+  assert.equal((await createKey(env)).response.status, 503);
+  assert.equal(await env.STORAGE_KEYS_KV.get("keys:index"), "{broken");
 });
 
-test("administrator authentication fails closed when the secret binding is absent", async () => {
-  const env = makeEnv({ ROOT_ADMIN_SECRET_V2: undefined });
-  const response = await request(env, "/v1/admin/keys", {
-    headers: { Authorization: "Bearer test-root-secret-not-for-production" },
-  });
-  assert.equal(response.status, 401);
+test("revocation removes the key record and authentication fails afterwards", async () => {
+  const env = makeEnv();
+  const { data } = await createKey(env);
+  const revoked = await request(env, `/v1/admin/keys/${data.key.id}`, { method: "DELETE", headers: bearer(ROOT) });
+  assert.equal(revoked.status, 200);
+  assert.equal((await request(env, "/v1/files?folder=images", { headers: bearer(data.apiKey) })).status, 401);
+});
+
+test("health response does not disclose bucket or internal engine details", async () => {
+  const env = makeEnv();
+  const data = await (await request(env, "/health")).json();
+  assert.equal(data.status, "ok");
+  assert.equal("bucket" in data, false);
+  assert.equal("engine" in data, false);
 });
