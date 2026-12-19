@@ -256,3 +256,24 @@ test("admin listing ignores non-object index entries", async () => {
   const data = await response.json();
   assert.deepEqual(data.keys, []);
 });
+
+test("listing rejects invalid limits", async () => {
+  const env = makeEnv();
+  const { response, data } = await createKey(env, {
+    permissions: ["read"],
+    allowedFolders: ["*"],
+  });
+  assert.equal(response.status, 201);
+  const list = await request(env, "/v1/files?limit=1000", {
+    headers: { Authorization: `Bearer ${data.apiKey}` },
+  });
+  assert.equal(list.status, 400);
+});
+
+test("administrator authentication fails closed when the secret binding is absent", async () => {
+  const env = makeEnv({ ROOT_ADMIN_SECRET_V2: undefined });
+  const response = await request(env, "/v1/admin/keys", {
+    headers: { Authorization: "Bearer test-root-secret-not-for-production" },
+  });
+  assert.equal(response.status, 401);
+});
