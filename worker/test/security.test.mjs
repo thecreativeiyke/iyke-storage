@@ -269,6 +269,7 @@ test("CDN is explicitly public, GET and HEAD only, with content safety headers",
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
   assert.match(response.headers.get("Content-Security-Policy") ?? "", /sandbox/);
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), PNG);
 
   // A HEAD request must use R2 head(), not fetch the full object body with get().
   const originalGet = env.STORAGE_BUCKET.get.bind(env.STORAGE_BUCKET);
