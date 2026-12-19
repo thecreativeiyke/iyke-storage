@@ -328,8 +328,12 @@ async function handleUpload(request, env, scope) {
   if (!fileBuffer || fileBuffer.byteLength === 0) {
     return jsonResponse({ success: false, error: "Empty file received" }, 400);
   }
-  const sanitizedFolder = folder.replace(/^\/+|\/+$/g, "").toLowerCase();
-  const rootFolder = sanitizedFolder.split("/")[0];
+  const sanitizedFolder = String(folder).replace(/^\\/+|\\/+$/g, "").toLowerCase();
+  const folderSegments = sanitizedFolder.split("/");
+  if (!sanitizedFolder || folderSegments.some((part) => !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(part))) {
+    return jsonResponse({ success: false, error: "Invalid folder path" }, 400);
+  }
+  const rootFolder = folderSegments[0];
   const allowsAll = scope.allowedFolders.includes("*");
   if (!allowsAll && !scope.allowedFolders.includes(rootFolder)) {
     return jsonResponse(
@@ -391,6 +395,12 @@ async function handleListFiles(request, env, scope) {
   const normalizedFolder = folder.replace(/^\/+|\/+$/g, "").toLowerCase();
   const allowedFolders = Array.isArray(scope.allowedFolders) ? scope.allowedFolders : [];
   const rootFolder = normalizedFolder.split("/")[0];
+  if (normalizedFolder && normalizedFolder.split("/").some((part) => !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(part))) {
+    return jsonResponse({ success: false, error: "Invalid folder path" }, 400);
+  }
+  if (!normalizedFolder && !allowedFolders.includes("*")) {
+    return jsonResponse({ success: false, error: "Specify a folder within this API key's allowed scope" }, 403);
+  }
   if (!allowedFolders.includes("*") && normalizedFolder && !allowedFolders.includes(rootFolder)) {
     return jsonResponse({ success: false, error: "Forbidden: Folder is outside this API key's allowed scope" }, 403);
   }
@@ -431,7 +441,11 @@ async function handleListFiles(request, env, scope) {
 __name(handleListFiles, "handleListFiles");
 async function handleDeleteFile(env, scope, key) {
   const relativeKey = key.startsWith(`${scope.project}/`) ? key.slice(scope.project.length + 1) : "";
-  const rootFolder = relativeKey.split("/")[0];
+  const keySegments = relativeKey.split("/");
+  if (!relativeKey || keySegments.some((part) => !/^[a-z0-9][a-z0-9._-]{0,254}$/.test(part))) {
+    return jsonResponse({ success: false, error: "Invalid object key" }, 400);
+  }
+  const rootFolder = keySegments[0];
   const allowedFolders = Array.isArray(scope.allowedFolders) ? scope.allowedFolders : [];
   if (!relativeKey || (!allowedFolders.includes("*") && !allowedFolders.includes(rootFolder))) {
     return jsonResponse(
