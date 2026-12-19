@@ -469,7 +469,7 @@ export class IykeStorageClient {
       },
     });
 
-    const json = await res.json();
+    const json = await readGatewayJson(res);
     if (!res.ok || !json.success) {
       throw new Error(json.error || `[iyke-storage] Failed to list files`);
     }
@@ -488,7 +488,7 @@ export class IykeStorageClient {
       },
     });
 
-    const json = await res.json();
+    const json = await readGatewayJson(res);
     if (!res.ok || !json.success) {
       throw new Error(json.error || `[iyke-storage] Failed to delete file`);
     }
