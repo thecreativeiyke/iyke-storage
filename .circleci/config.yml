@@ -27,6 +27,20 @@ jobs:
       - run:
           name: Verify publish artifact without publishing
           command: npm pack --dry-run
+      - run:
+          name: Reject source maps in distributable output
+          command: |
+            if find dist worker/dist -type f -name '*.map' -print -quit | grep -q .; then
+              echo "Source maps must not be present in distributable output."
+              exit 1
+            fi
+      - run:
+          name: Scan source and build output for known exposed credential patterns
+          command: |
+            if grep -R -nE 'ik_(root_master|live_portfolio_master)' src worker dist; then
+              echo "A known exposed credential pattern remains in source or build output."
+              exit 1
+            fi
 
 workflows:
   security-quality-gate:
