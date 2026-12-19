@@ -65,13 +65,6 @@ workflows:
   security-quality-gate:
     jobs:
       - verify
-
-  staging-integration:
-    jobs:
-      - verify:
-          filters:
-            branches:
-              only: integration/security-hardening
       - integration-staging:
           context:
             - iyke-storage-staging
