@@ -120,6 +120,21 @@ async function cleanup() {
     }
   }
 
+  if (!state.keyId) {
+    try {
+      const response = await request("/v1/admin/keys", { headers: adminHeaders });
+      if (response.status === 200) {
+        const data = await readJson(response, "cleanup key lookup");
+        const matching = data.keys?.find((key) => key.name === keyName);
+        if (matching?.id) state.keyId = matching.id;
+      } else {
+        failures.push(`key lookup for cleanup: HTTP ${response.status}`);
+      }
+    } catch (error) {
+      failures.push(`key lookup for cleanup: ${error.message}`);
+    }
+  }
+
   if (state.keyId) {
     try {
       const response = await request(`/v1/admin/keys/${encodeURIComponent(state.keyId)}`, {
@@ -174,11 +189,10 @@ test("deployed staging Worker performs real R2 and KV operations", async () => {
     assert.equal(createdResponse.status, 201);
     const created = await readJson(createdResponse, "create API key");
     assert.equal(created.success, true);
-    assert.equal(typeof created.key?.id, "string");
-    assert.equal(typeof created.apiKey, "string");
-    state.keyId = created.key.id;
-    state.apiKey = created.apiKey;
-    state.created = true;
+    state.keyId = typeof created.key?.id === "string" ? created.key.id : null;
+    state.apiKey = typeof created.apiKey === "string" ? created.apiKey : null;
+    assert.equal(typeof state.keyId, "string");
+    assert.equal(typeof state.apiKey, "string");
 
     const firstUpload = await upload(filenames[0], PNG_A);
     assert.equal(firstUpload.status, 201);
@@ -293,8 +307,9 @@ test("deployed staging Worker performs real R2 and KV operations", async () => {
       headers: adminHeaders,
     });
     assert.equal(revoked.status, 200);
-    state.keyId = null;
     assert.equal((await request(`/v1/files?folder=${folder}`, { headers: apiHeaders() })).status, 401);
+    state.keyId = null;
+    state.apiKey = null;
   } finally {
     await cleanup();
   }
