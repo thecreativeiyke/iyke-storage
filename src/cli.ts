@@ -12,8 +12,26 @@ import path from "path";
 
 const DEFAULT_GATEWAY = "https://iyke-storage-gateway.iyke-storage-gateway.workers.dev";
 const GATEWAY_URL = process.env.STORAGE_GATEWAY_URL || DEFAULT_GATEWAY;
-const ROOT_SECRET = process.env.STORAGE_ROOT_SECRET || "ik_root_master_7f8e9a2b1c4d";
-const DEV_MASTER_KEY = process.env.STORAGE_API_KEY || "ik_live_portfolio_master";
+async function readJsonResponse(res: Response): Promise<any> {
+  const body = await res.text();
+  try {
+    return JSON.parse(body);
+  } catch {
+    return {
+      success: false,
+      error: `Gateway returned a non-JSON response (HTTP ${res.status}).`,
+    };
+  }
+}
+
+function requireEnv(name: string): string {
+  const value = process.env[name]?.trim();
+  if (!value) {
+    console.error(`[iyke-storage] ${name} is required for this command.`);
+    process.exit(1);
+  }
+  return value;
+}
 
 const ARGS = process.argv.slice(2);
 const COMMAND = ARGS[0];
@@ -55,17 +73,17 @@ Commands:
   keys list
     List all active project API keys in Cloudflare KV
 
-  keys create --project <slug> --name "<label>" [--permissions read,write,delete]
-    Generate a new scoped API key for a project
+  keys create --project <slug> --name "<label>" [--permissions read,write,delete] [--folders images,documents]
+    Generate a scoped API key (defaults: read-only, general folder)
 
   keys revoke <keyId>
-    Instantly revoke and invalidate an API key worldwide
+    Revoke an API key; KV propagation may delay global enforcement
 
   upload <filePath> [--project <slug>] [--folder <name>] [--key <key>]
     Upload any file directly to Cloudflare R2 via the gateway
 
 Examples:
-  npx iyke-storage keys create --project iyke-saas --name "SaaS Mobile App"
+  npx iyke-storage keys create --project iyke-saas --name "SaaS Mobile App" --permissions read,write --folders images
   npx iyke-storage keys list
   npx iyke-storage keys revoke key_7a9f1234
   npx iyke-storage upload ./screenshot.png --folder projects
@@ -73,6 +91,7 @@ Examples:
 }
 
 async function listKeys() {
+  const rootSecret = requireEnv("STORAGE_ROOT_SECRET");
   printBanner();
   console.log("🔍 Fetching active keys from Cloudflare KV edge...\n");
 
@@ -80,11 +99,11 @@ async function listKeys() {
     const res = await fetch(`${GATEWAY_URL}/v1/admin/keys`, {
       method: "GET",
       headers: {
-        Authorization: `Bearer ${ROOT_SECRET}`,
+        Authorization: `Bearer ${rootSecret}`,
       },
     });
 
-    const data = await res.json();
+    const data = await readJsonResponse(res);
     if (!res.ok || !data.success) {
       console.error("❌ Failed to list keys:", data.error || res.statusText);
       process.exit(1);
@@ -108,16 +127,32 @@ async function listKeys() {
 }
 
 async function createKey(flags: Record<string, any>) {
-  const project = flags.project;
+  const rootSecret = requireEnv("STORAGE_ROOT_SECRET");
+  const project = typeof flags.project === "string" ? flags.project.trim().toLowerCase() : flags.project;
   const name = flags.name;
-  const permissions = flags.permissions
-    ? flags.permissions.split(",").map((p: string) => p.trim())
-    : ["read", "write", "delete"];
-  const allowedFolders = flags.folders ? flags.folders.split(",").map((f: string) => f.trim()) : ["*"];
+  const permissions = flags.permissions === undefined
+    ? ["read"]
+    : typeof flags.permissions === "string"
+      ? flags.permissions.split(",").map((p: string) => p.trim()).filter(Boolean)
+      : [];
+  const allowedFolders = flags.folders === undefined
+    ? ["general"]
+    : typeof flags.folders === "string"
+      ? flags.folders.split(",").map((f: string) => f.trim().toLowerCase()).filter(Boolean)
+      : [];
+  const validPermissions = new Set(["read", "write", "delete"]);
+  if (!permissions.length || permissions.some((p: string) => !validPermissions.has(p)) || new Set(permissions).size !== permissions.length) {
+    console.error("[iyke-storage] --permissions must contain unique values from: read, write, delete.");
+    process.exit(1);
+  }
+  if (!allowedFolders.length || allowedFolders.some((f: string) => f !== "*" && !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(f)) || new Set(allowedFolders).size !== allowedFolders.length || (allowedFolders.includes("*") && allowedFolders.length !== 1)) {
+    console.error("[iyke-storage] --folders must contain valid folder names. Use * only for intentionally unrestricted access.");
+    process.exit(1);
+  }
   const cdnHost = flags.cdn;
 
-  if (!project) {
-    console.error("❌ Error: --project <slug> is required (e.g. --project iyke-saas)");
+  if (typeof project !== "string" || !/^[a-z0-9][a-z0-9_-]{1,62}$/.test(project.toLowerCase())) {
+    console.error("[iyke-storage] --project must be a 2-63 character slug using letters, numbers, dashes, or underscores.");
     process.exit(1);
   }
   if (!name) {
@@ -132,7 +167,7 @@ async function createKey(flags: Record<string, any>) {
     const res = await fetch(`${GATEWAY_URL}/v1/admin/keys`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${ROOT_SECRET}`,
+        Authorization: `Bearer ${rootSecret}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
@@ -144,7 +179,7 @@ async function createKey(flags: Record<string, any>) {
       }),
     });
 
-    const data = await res.json();
+    const data = await readJsonResponse(res);
     if (!res.ok || !data.success) {
       console.error("❌ Failed to create key:", data.error || res.statusText);
       process.exit(1);
@@ -170,6 +205,7 @@ async function createKey(flags: Record<string, any>) {
 }
 
 async function revokeKey(keyId: string) {
+  const rootSecret = requireEnv("STORAGE_ROOT_SECRET");
   if (!keyId) {
     console.error("❌ Error: Key ID is required (e.g. npx iyke-storage keys revoke key_12345)");
     process.exit(1);
@@ -182,11 +218,11 @@ async function revokeKey(keyId: string) {
     const res = await fetch(`${GATEWAY_URL}/v1/admin/keys/${encodeURIComponent(keyId)}`, {
       method: "DELETE",
       headers: {
-        Authorization: `Bearer ${ROOT_SECRET}`,
+        Authorization: `Bearer ${rootSecret}`,
       },
     });
 
-    const data = await res.json();
+    const data = await readJsonResponse(res);
     if (!res.ok || !data.success) {
       console.error("❌ Failed to revoke key:", data.error || res.statusText);
       process.exit(1);
@@ -213,7 +249,11 @@ async function uploadFile(filePath: string, flags: Record<string, any>) {
 
   const filename = path.basename(filePath);
   const folder = flags.folder || "general";
-  const apiKey = flags.key || DEV_MASTER_KEY;
+  const apiKey = flags.key || process.env.STORAGE_API_KEY;
+  if (!apiKey) {
+    console.error("[iyke-storage] Provide --key or set STORAGE_API_KEY to a scoped project key.");
+    process.exit(1);
+  }
   const tags = flags.tags || "";
   const alt = flags.alt || `Asset ${filename}`;
 
@@ -252,7 +292,7 @@ async function uploadFile(filePath: string, flags: Record<string, any>) {
       body: fileBuffer,
     });
 
-    const data = await res.json();
+    const data = await readJsonResponse(res);
     if (!res.ok || !data.success) {
       console.error("❌ Upload failed:", data.error || res.statusText);
       process.exit(1);
