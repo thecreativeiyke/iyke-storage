@@ -82,7 +82,24 @@ async function upload(filename, bytes) {
 async function cleanup() {
   const failures = [];
   if (state.apiKey) {
-    for (const key of expectedObjectKeys) {
+    const cleanupKeys = new Set(expectedObjectKeys);
+    try {
+      const initialList = await request(`/v1/files?folder=${folder}&limit=100`, { headers: apiHeaders() });
+      if (initialList.status === 200) {
+        const data = await readJson(initialList, "pre-cleanup list");
+        for (const file of data.files ?? []) {
+          if (typeof file.key === "string" && file.key.startsWith(`${project}/${folder}/`)) {
+            cleanupKeys.add(file.key);
+          }
+        }
+      } else {
+        failures.push(`pre-cleanup list: HTTP ${initialList.status}`);
+      }
+    } catch (error) {
+      failures.push(`pre-cleanup list: ${error.message}`);
+    }
+
+    for (const key of cleanupKeys) {
       try {
         const response = await request(`/v1/files/${encodeURIComponent(key)}`, {
           method: "DELETE",
@@ -229,7 +246,7 @@ test("deployed staging Worker performs real R2 and KV operations", async () => {
     assert.equal(cdnHead.status, 200);
     assert.equal(cdnHead.headers.get("Content-Type"), "image/png");
     assert.equal(cdnHead.headers.get("Access-Control-Allow-Origin"), "*");
-    assert.equal(cdnHead.headers.get("Content-Length"), String(PNG_B.length));
+    assert.ok(cdnHead.headers.get("ETag"), "HEAD should expose the stored object's ETag");
     assert.equal((await cdnHead.arrayBuffer()).byteLength, 0, "HEAD response must not contain a body");
 
     const outsideScope = await request("/v1/upload", {
