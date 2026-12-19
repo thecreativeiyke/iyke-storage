@@ -436,7 +436,7 @@ async function readKeyIndex(kv: KVNamespace): Promise<KeyRecord[] | null> {
   try {
     const parsed: unknown = JSON.parse(value);
     if (!Array.isArray(parsed)) return null;
-    return parsed.filter(validKeyRecord);
+    return parsed.every(validKeyRecord) ? parsed : null;
   } catch {
     return null;
   }
@@ -473,7 +473,7 @@ async function handleCreateKey(request: Request, env: Env): Promise<Response> {
   const digest = await hashKey(rawKey);
   const record: KeyRecord = {
     id: `key_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`,
-    name, project, prefix: `ik_live_${project}_... ${rawKey.slice(-4)}`,
+    name, project, prefix: `ik_live_${project}_...${rawKey.slice(-4)}`,
     permissions: permissions as Permission[],
     allowedFolders: folders as string[],
     cdnHost,
