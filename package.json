@@ -37,7 +37,8 @@
     "test": "node --test worker/test/*.test.mjs",
     "check": "npm run build && npm run typecheck:worker && npm run build:worker && npm test",
     "build:worker": "tsup --config worker/tsup.config.ts",
-    "typecheck:worker": "tsc --noEmit --strict --skipLibCheck --target ES2022 --module ESNext --lib ES2022,DOM,DOM.Iterable worker/src/index.ts"
+    "typecheck:worker": "tsc --noEmit --strict --skipLibCheck --target ES2022 --module ESNext --lib ES2022,DOM,DOM.Iterable worker/src/index.ts",
+    "test:integration": "node --test worker/test/integration/*.test.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
