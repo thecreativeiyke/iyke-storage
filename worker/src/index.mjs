@@ -412,7 +412,7 @@ async function handleListFiles(request, env, scope) {
   const url = new URL(request.url);
   const folder = url.searchParams.get("folder") || "";
   const limitValue = url.searchParams.get("limit") || "50";
-  if (!/^\\d+$/.test(limitValue) || Number(limitValue) < 1 || Number(limitValue) > 100) {
+  if (!/^\d+$/.test(limitValue) || Number(limitValue) < 1 || Number(limitValue) > 100) {
     return jsonResponse({ success: false, error: "limit must be an integer between 1 and 100" }, 400);
   }
   const limit = Number(limitValue);
