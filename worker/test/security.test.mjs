@@ -31,7 +31,13 @@ function makeEnv(overrides = {}) {
     },
     async head(key) {
       const item = objects.get(key);
-      return item ? { key, size: item.bytes.byteLength } : null;
+      return item ? {
+        key, size: item.bytes.byteLength, etag: "etag", httpEtag: '"etag"',
+        uploaded: new Date(item.metadata.uploadedAt),
+        httpMetadata: { contentType: item.contentType },
+        customMetadata: item.metadata,
+        writeHttpMetadata(headers) { headers.set("Content-Type", item.contentType); },
+      } : null;
     },
     async put(key, value, options = {}) {
       if (options.onlyIf?.etagDoesNotMatch === "*" && objects.has(key)) return null;
@@ -263,8 +269,33 @@ test("CDN is explicitly public, GET and HEAD only, with content safety headers",
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
   assert.match(response.headers.get("Content-Security-Policy") ?? "", /sandbox/);
-  assert.equal((await request(env, "/cdn/demo/images/public.png", { method: "HEAD" })).status, 200);
+
+  // A HEAD request must use R2 head(), not fetch the full object body with get().
+  const originalGet = env.STORAGE_BUCKET.get.bind(env.STORAGE_BUCKET);
+  let getCalls = 0;
+  env.STORAGE_BUCKET.get = async (key) => { getCalls += 1; return originalGet(key); };
+  const head = await request(env, "/cdn/demo/images/public.png", { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("Content-Type"), "image/png");
+  assert.equal(getCalls, 0);
+  assert.equal(head.headers.get("Access-Control-Allow-Origin"), "*");
+  assert.match(head.headers.get("Access-Control-Allow-Methods") ?? "", /HEAD/);
   assert.equal((await request(env, "/cdn/demo/images/public.png", { method: "PUT" })).status, 405);
+});
+
+test("uploads reject hidden filenames that the CDN cannot safely address", async () => {
+  const env = makeEnv();
+  const { data } = await createKey(env, { permissions: ["write"] });
+  const response = await request(env, "/v1/upload", {
+    method: "POST",
+    headers: {
+      ...bearer(data.apiKey), "Content-Type": "image/png",
+      "x-filename": ".env", "x-folder": "images",
+    },
+    body: PNG,
+  });
+  assert.equal(response.status, 400);
+  assert.equal(env.STORAGE_BUCKET.objects.size, 0);
 });
 
 test("CDN rejects malformed and traversal object paths", async () => {
