@@ -70,8 +70,8 @@ async function authenticate(request, env, ctx) {
             id: record.id,
             project: record.project,
             name: record.name,
-            permissions: record.permissions || ["read", "write"],
-            allowedFolders: record.allowedFolders || ["*"],
+            permissions: Array.isArray(record.permissions) ? record.permissions : ["read"],
+            allowedFolders: Array.isArray(record.allowedFolders) ? record.allowedFolders : ["general"],
             cdnHost: record.cdnHost
           }
         };
@@ -201,7 +201,12 @@ async function handleAdminCreateKey(request, env) {
     }
   }
   indexList.unshift(record);
-  await env.STORAGE_KEYS_KV.put("keys:index", JSON.stringify(indexList));
+  try {
+    await env.STORAGE_KEYS_KV.put("keys:index", JSON.stringify(indexList));
+  } catch (error) {
+    await env.STORAGE_KEYS_KV.delete(`key:${hashed}`);
+    throw error;
+  }
   return jsonResponse({
     success: true,
     message: "Dynamic API key successfully generated. Copy and store this secret safely; it will never be displayed again.",
@@ -241,8 +246,7 @@ async function handleAdminListKeys(env) {
       cdnHost: k.cdnHost,
       createdAt: k.createdAt,
       lastUsedAt: k.lastUsedAt
-    }))
-  ];
+    }));
   return jsonResponse({
     success: true,
     count: safeKeys.length,
@@ -267,6 +271,13 @@ async function handleAdminRevokeKey(env, keyId) {
     return jsonResponse({ success: false, error: "Key not found" }, 404);
   }
   const target = indexList[targetIndex];
+  if (!target.hash) return jsonResponse({ success: false, error: "Key index entry is missing its hash; manual repair required" }, 409);
+  const storedRecord = await env.STORAGE_KEYS_KV.get(`key:${target.hash}`);
+  if (!storedRecord) {
+    indexList.splice(targetIndex, 1);
+    await env.STORAGE_KEYS_KV.put("keys:index", JSON.stringify(indexList));
+    return jsonResponse({ success: false, error: "Key record was already absent; stale index entry removed" }, 409);
+  }
   await env.STORAGE_KEYS_KV.delete(`key:${target.hash}`);
   indexList.splice(targetIndex, 1);
   await env.STORAGE_KEYS_KV.put("keys:index", JSON.stringify(indexList));
