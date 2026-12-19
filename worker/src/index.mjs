@@ -349,7 +349,7 @@ async function handleUpload(request, env, scope) {
   }
   const sanitizedFolder = String(folder).replace(/^\\/+|\\/+$/g, "").toLowerCase();
   const folderSegments = sanitizedFolder.split("/");
-  if (!sanitizedFolder || folderSegments.some((part) => !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(part))) {
+  if (!sanitizedFolder || sanitizedFolder.length > 256 || folderSegments.some((part) => !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(part))) {
     return jsonResponse({ success: false, error: "Invalid folder path" }, 400);
   }
   const rootFolder = folderSegments[0];
@@ -364,7 +364,7 @@ async function handleUpload(request, env, scope) {
     );
   }
   const cleanFilename = String(filename).toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/-+/g, "-");
-  if (!cleanFilename || cleanFilename === "." || cleanFilename === "..") {
+  if (!cleanFilename || cleanFilename === "." || cleanFilename === ".." || cleanFilename.length > 255) {
     return jsonResponse({ success: false, error: "Invalid filename" }, 400);
   }
   const objectKey = `${scope.project}/${sanitizedFolder}/${cleanFilename}`;
@@ -411,13 +411,17 @@ __name(handleUpload, "handleUpload");
 async function handleListFiles(request, env, scope) {
   const url = new URL(request.url);
   const folder = url.searchParams.get("folder") || "";
-  const limit = Math.min(parseInt(url.searchParams.get("limit") || "50", 10), 100);
+  const limitValue = url.searchParams.get("limit") || "50";
+  if (!/^\\d+$/.test(limitValue) || Number(limitValue) < 1 || Number(limitValue) > 100) {
+    return jsonResponse({ success: false, error: "limit must be an integer between 1 and 100" }, 400);
+  }
+  const limit = Number(limitValue);
   const cursor = url.searchParams.get("cursor") || void 0;
   const tagFilter = url.searchParams.get("tag")?.toLowerCase();
   const normalizedFolder = folder.replace(/^\/+|\/+$/g, "").toLowerCase();
   const allowedFolders = Array.isArray(scope.allowedFolders) ? scope.allowedFolders : [];
   const rootFolder = normalizedFolder.split("/")[0];
-  if (normalizedFolder && normalizedFolder.split("/").some((part) => !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(part))) {
+  if (normalizedFolder.length > 256 || (normalizedFolder && normalizedFolder.split("/").some((part) => !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(part)))) {
     return jsonResponse({ success: false, error: "Invalid folder path" }, 400);
   }
   if (!normalizedFolder && !allowedFolders.includes("*")) {
