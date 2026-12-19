@@ -213,7 +213,7 @@ async function handleAdminCreateKey(request, env) {
   if (indexStr) {
     try {
       const parsedIndex = JSON.parse(indexStr);
-      indexList = Array.isArray(parsedIndex) ? parsedIndex : [];
+      indexList = Array.isArray(parsedIndex) ? parsedIndex.filter((entry) => entry && typeof entry === "object" && !Array.isArray(entry)) : [];
     } catch {
     }
   }
@@ -250,7 +250,7 @@ async function handleAdminListKeys(env) {
   if (indexStr) {
     try {
       const parsedIndex = JSON.parse(indexStr);
-      indexList = Array.isArray(parsedIndex) ? parsedIndex : [];
+      indexList = Array.isArray(parsedIndex) ? parsedIndex.filter((entry) => entry && typeof entry === "object" && !Array.isArray(entry)) : [];
     } catch {
     }
   }
@@ -281,7 +281,7 @@ async function handleAdminRevokeKey(env, keyId) {
   if (indexStr) {
     try {
       const parsedIndex = JSON.parse(indexStr);
-      indexList = Array.isArray(parsedIndex) ? parsedIndex : [];
+      indexList = Array.isArray(parsedIndex) ? parsedIndex.filter((entry) => entry && typeof entry === "object" && !Array.isArray(entry)) : [];
     } catch {
     }
   }
