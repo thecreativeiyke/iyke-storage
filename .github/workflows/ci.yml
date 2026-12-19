@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - security/credential-exposure-remediation
+      - worker/typescript-source-of-truth
   pull_request:
     branches:
       - main
@@ -25,10 +26,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Build SDK
-        run: npm run build
-      - name: Run Worker security regression tests
-        run: npm test
+      - name: Build and verify SDK and Worker
+        run: npm run check
       - name: Verify generated package contains no source maps
         run: |
           if find dist -type f -name '*.map' | grep -q .; then
