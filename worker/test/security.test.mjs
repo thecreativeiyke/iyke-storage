@@ -111,11 +111,12 @@ test("key creation rejects invalid permission and folder scopes", async () => {
 
 test("malformed key records fail closed instead of receiving default permissions", async () => {
   const env = makeEnv();
-  await env.STORAGE_KEYS_KV.put("key:malformed", JSON.stringify({
-    id: "k", name: "bad", project: "demo", prefix: "bad", hash: "malformed",
-    createdAt: new Date().toISOString(),
-  }));
-  assert.equal((await request(env, "/v1/files", { headers: bearer("malformed") })).status, 401);
+  const { data } = await createKey(env);
+  const index = JSON.parse(await env.STORAGE_KEYS_KV.get("keys:index"));
+  const record = index[0];
+  delete record.permissions;
+  await env.STORAGE_KEYS_KV.put(`key:${record.hash}`, JSON.stringify(record));
+  assert.equal((await request(env, "/v1/files?folder=images", { headers: bearer(data.apiKey) })).status, 401);
 });
 
 test("read-only keys cannot upload", async () => {
