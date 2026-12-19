@@ -42,7 +42,41 @@ jobs:
               exit 1
             fi
 
+  integration-staging:
+    docker:
+      - image: cimg/node:24.17
+    working_directory: ~/project
+    steps:
+      - checkout
+      - run:
+          name: Install locked dependencies
+          command: npm ci
+      - run:
+          name: Confirm protected staging configuration is present
+          command: |
+            test -n "${STAGING_URL:-}" || { echo "STAGING_URL is missing from the iyke-storage-staging context."; exit 1; }
+            test -n "${STAGING_ADMIN_SECRET:-}" || { echo "STAGING_ADMIN_SECRET is missing from the iyke-storage-staging context."; exit 1; }
+            echo "Staging configuration variables are present; values are not displayed."
+      - run:
+          name: Run real HTTP integration tests against staging Worker
+          command: npm run test:integration
+
 workflows:
   security-quality-gate:
     jobs:
       - verify
+
+  staging-integration:
+    jobs:
+      - verify:
+          filters:
+            branches:
+              only: integration/security-hardening
+      - integration-staging:
+          context:
+            - iyke-storage-staging
+          requires:
+            - verify
+          filters:
+            branches:
+              only: integration/security-hardening
