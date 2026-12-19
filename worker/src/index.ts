@@ -74,7 +74,7 @@ const MULTIPART_OVERHEAD_BYTES = 128 * 1024;
 const PERMISSIONS = new Set<Permission>(["read", "write", "delete"]);
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, HEAD, POST, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization, x-api-key, x-folder, x-filename, x-tags, x-alt, x-width, x-height, x-blur, x-overwrite",
   "Access-Control-Max-Age": "86400",
 };
