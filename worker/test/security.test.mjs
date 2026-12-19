@@ -265,8 +265,19 @@ test("CDN is explicitly public, GET and HEAD only, with content safety headers",
   env.STORAGE_BUCKET.objects.set("demo/images/public.png", {
     bytes: PNG, contentType: "image/png", metadata: { uploadedAt: new Date().toISOString() },
   });
+  const preflight = await request(env, "/cdn/demo/images/public.png", { method: "OPTIONS" });
+  assert.equal(preflight.status, 200);
+  assert.equal(preflight.headers.get("Access-Control-Allow-Methods"), "GET, HEAD, OPTIONS");
+  assert.doesNotMatch(preflight.headers.get("Access-Control-Allow-Methods") ?? "", /POST|DELETE/);
+
+  const apiPreflight = await request(env, "/v1/upload", { method: "OPTIONS" });
+  assert.match(apiPreflight.headers.get("Access-Control-Allow-Methods") ?? "", /POST/);
+  assert.match(apiPreflight.headers.get("Access-Control-Allow-Methods") ?? "", /DELETE/);
+
   const response = await request(env, "/cdn/demo/images/public.png");
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Access-Control-Allow-Origin"), "*");
+  assert.equal(response.headers.get("Access-Control-Allow-Methods"), "GET, HEAD, OPTIONS");
   assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
   assert.match(response.headers.get("Content-Security-Policy") ?? "", /sandbox/);
   assert.deepEqual(new Uint8Array(await response.arrayBuffer()), PNG);
