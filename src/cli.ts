@@ -12,6 +12,18 @@ import path from "path";
 
 const DEFAULT_GATEWAY = "https://iyke-storage-gateway.iyke-storage-gateway.workers.dev";
 const GATEWAY_URL = process.env.STORAGE_GATEWAY_URL || DEFAULT_GATEWAY;
+async function readJsonResponse(res: Response): Promise<any> {
+  const body = await res.text();
+  try {
+    return JSON.parse(body);
+  } catch {
+    return {
+      success: false,
+      error: `Gateway returned a non-JSON response (HTTP ${res.status}).`,
+    };
+  }
+}
+
 function requireEnv(name: string): string {
   const value = process.env[name]?.trim();
   if (!value) {
@@ -61,8 +73,8 @@ Commands:
   keys list
     List all active project API keys in Cloudflare KV
 
-  keys create --project <slug> --name "<label>" [--permissions read,write,delete]
-    Generate a new scoped API key for a project
+  keys create --project <slug> --name "<label>" [--permissions read,write,delete] [--folders images,documents]
+    Generate a scoped API key (defaults: read-only, general folder)
 
   keys revoke <keyId>
     Instantly revoke and invalidate an API key worldwide
@@ -71,7 +83,7 @@ Commands:
     Upload any file directly to Cloudflare R2 via the gateway
 
 Examples:
-  npx iyke-storage keys create --project iyke-saas --name "SaaS Mobile App"
+  npx iyke-storage keys create --project iyke-saas --name "SaaS Mobile App" --permissions read,write --folders images
   npx iyke-storage keys list
   npx iyke-storage keys revoke key_7a9f1234
   npx iyke-storage upload ./screenshot.png --folder projects
@@ -91,7 +103,7 @@ async function listKeys() {
       },
     });
 
-    const data = await res.json();
+    const data = await readJsonResponse(res);
     if (!res.ok || !data.success) {
       console.error("❌ Failed to list keys:", data.error || res.statusText);
       process.exit(1);
@@ -119,9 +131,20 @@ async function createKey(flags: Record<string, any>) {
   const project = flags.project;
   const name = flags.name;
   const permissions = flags.permissions
-    ? flags.permissions.split(",").map((p: string) => p.trim())
-    : ["read", "write", "delete"];
-  const allowedFolders = flags.folders ? flags.folders.split(",").map((f: string) => f.trim()) : ["*"];
+    ? flags.permissions.split(",").map((p: string) => p.trim()).filter(Boolean)
+    : ["read"];
+  const allowedFolders = flags.folders
+    ? flags.folders.split(",").map((f: string) => f.trim()).filter(Boolean)
+    : ["general"];
+  const validPermissions = new Set(["read", "write", "delete"]);
+  if (!permissions.length || permissions.some((p: string) => !validPermissions.has(p)) || new Set(permissions).size !== permissions.length) {
+    console.error("[iyke-storage] --permissions must contain unique values from: read, write, delete.");
+    process.exit(1);
+  }
+  if (!allowedFolders.length || allowedFolders.some((f: string) => f !== "*" && !/^[a-z0-9][a-z0-9_-]{0,62}$/i.test(f)) || new Set(allowedFolders).size !== allowedFolders.length) {
+    console.error("[iyke-storage] --folders must contain valid folder names. Use * only for intentionally unrestricted access.");
+    process.exit(1);
+  }
   const cdnHost = flags.cdn;
 
   if (!project) {
@@ -152,7 +175,7 @@ async function createKey(flags: Record<string, any>) {
       }),
     });
 
-    const data = await res.json();
+    const data = await readJsonResponse(res);
     if (!res.ok || !data.success) {
       console.error("❌ Failed to create key:", data.error || res.statusText);
       process.exit(1);
@@ -195,7 +218,7 @@ async function revokeKey(keyId: string) {
       },
     });
 
-    const data = await res.json();
+    const data = await readJsonResponse(res);
     if (!res.ok || !data.success) {
       console.error("❌ Failed to revoke key:", data.error || res.statusText);
       process.exit(1);
@@ -265,7 +288,7 @@ async function uploadFile(filePath: string, flags: Record<string, any>) {
       body: fileBuffer,
     });
 
-    const data = await res.json();
+    const data = await readJsonResponse(res);
     if (!res.ok || !data.success) {
       console.error("❌ Upload failed:", data.error || res.statusText);
       process.exit(1);
