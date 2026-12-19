@@ -415,9 +415,17 @@ async function handleCdn(request: Request, env: Env, encodedKey: string): Promis
     return new Response("Not Found", { status: 404 });
   }
   // HEAD must not retrieve or stream the object's body from R2.
-  const object = request.method === "HEAD"
-    ? await env.STORAGE_BUCKET.head(key)
-    : await env.STORAGE_BUCKET.get(key);
+  let object: R2Object | null;
+  let responseBody: ReadableStream<Uint8Array> | null = null;
+
+  if (request.method === "HEAD") {
+    object = await env.STORAGE_BUCKET.head(key);
+  } else {
+    const bodyObject = await env.STORAGE_BUCKET.get(key);
+    object = bodyObject;
+    responseBody = bodyObject?.body ?? null;
+  }
+
   if (!object) return new Response("Asset Not Found", { status: 404, headers: CORS_HEADERS });
   const headers = new Headers();
   object.writeHttpMetadata(headers);
@@ -430,7 +438,7 @@ async function handleCdn(request: Request, env: Env, encodedKey: string): Promis
   if (request.headers.get("If-None-Match") === object.httpEtag) {
     return new Response(null, { status: 304, headers });
   }
-  return new Response(request.method === "HEAD" ? null : object.body, { status: 200, headers });
+  return new Response(responseBody, { status: 200, headers });
 }
 
 async function readKeyIndex(kv: KVNamespace): Promise<KeyRecord[] | null> {
