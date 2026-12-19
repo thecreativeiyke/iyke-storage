@@ -117,6 +117,26 @@ export interface DeleteResult {
 
 const BYPASS_EXTENSIONS = new Set([".svg", ".mp4", ".webm", ".gif", ".pdf", ".json", ".xml"]);
 
+function validateQuality(value: number, label: string): void {
+  if (!Number.isFinite(value) || value < 0 || value > 1) {
+    throw new Error(`[iyke-storage] ${label} must be a finite number between 0 and 1`);
+  }
+}
+
+function validateDimension(value: number, label: string): void {
+  if (!Number.isSafeInteger(value) || value < 1 || value > 10000) {
+    throw new Error(`[iyke-storage] ${label} must be an integer between 1 and 10000`);
+  }
+}
+
+async function readGatewayJson(res: Response): Promise<any> {
+  try {
+    return await res.json();
+  } catch {
+    throw new Error(`[iyke-storage] Gateway returned an invalid JSON response (HTTP ${res.status})`);
+  }
+}
+
 /**
  * Check if a file should bypass raster compression
  */
@@ -171,6 +191,9 @@ export async function optimizeMedia(
   options: OptimizeOptions = {}
 ): Promise<OptimizationResult> {
   const startTime = typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (options.quality !== undefined) validateQuality(options.quality, "quality");
+  if (options.maxWidth !== undefined) validateDimension(options.maxWidth, "maxWidth");
+  if (options.maxHeight !== undefined) validateDimension(options.maxHeight, "maxHeight");
   const originalSize = file.size;
   const originalName = file.name;
   const mimeType = file.type || "";
@@ -189,8 +212,8 @@ export async function optimizeMedia(
     };
   }
 
-  const maxWidth = options.maxWidth || 2560;
-  const maxHeight = options.maxHeight || 2560;
+  const maxWidth = options.maxWidth ?? 2560;
+  const maxHeight = options.maxHeight ?? 2560;
   const quality = options.quality ?? 0.88; // 88% WebP is perceptually lossless
 
   return new Promise((resolve) => {
@@ -313,18 +336,43 @@ export class IykeStorageClient {
   private config: StorageClientConfig;
 
   constructor(config: StorageClientConfig) {
-    if (!config.gatewayUrl) {
+    if (!config || typeof config !== "object") {
+      throw new Error("[iyke-storage] configuration is required");
+    }
+    if (typeof config.gatewayUrl !== "string" || !config.gatewayUrl.trim()) {
       throw new Error("[iyke-storage] gatewayUrl is required in configuration");
     }
-    if (!config.apiKey) {
+    if (typeof config.apiKey !== "string" || !config.apiKey.trim()) {
       throw new Error("[iyke-storage] apiKey is required in configuration");
     }
 
+    let gateway: URL;
+    try {
+      gateway = new URL(config.gatewayUrl.trim());
+    } catch {
+      throw new Error("[iyke-storage] gatewayUrl must be a valid absolute URL");
+    }
+    const isLoopback = gateway.hostname === "localhost"
+      || gateway.hostname === "127.0.0.1"
+      || gateway.hostname === "[::1]";
+    if (gateway.protocol !== "https:" && !(gateway.protocol === "http:" && isLoopback)) {
+      throw new Error("[iyke-storage] gatewayUrl must use HTTPS (HTTP is allowed only for localhost development)");
+    }
+    if (gateway.username || gateway.password || gateway.search || gateway.hash) {
+      throw new Error("[iyke-storage] gatewayUrl must not contain credentials, query parameters, or fragments");
+    }
+
+    const defaultQuality = config.defaultQuality ?? 0.88;
+    const maxDimension = config.maxDimension ?? 2560;
+    validateQuality(defaultQuality, "defaultQuality");
+    validateDimension(maxDimension, "maxDimension");
+
     this.config = {
       ...config,
-      gatewayUrl: config.gatewayUrl.replace(/\/+$/, ""),
-      defaultQuality: config.defaultQuality ?? 0.88,
-      maxDimension: config.maxDimension ?? 2560,
+      apiKey: config.apiKey.trim(),
+      gatewayUrl: gateway.toString().replace(/\/+$/, ""),
+      defaultQuality,
+      maxDimension,
       generateBlur: config.generateBlur ?? true,
     };
   }
@@ -367,6 +415,7 @@ export class IykeStorageClient {
     if (opt.width) headers["x-width"] = String(opt.width);
     if (opt.height) headers["x-height"] = String(opt.height);
     if (opt.blurDataURL) headers["x-blur"] = opt.blurDataURL;
+    if (options.overwrite === true) headers["x-overwrite"] = "true";
 
     const buffer = await opt.file.arrayBuffer();
     const res = await fetch(`${this.config.gatewayUrl}/v1/upload`, {
@@ -375,7 +424,7 @@ export class IykeStorageClient {
       body: buffer,
     });
 
-    const json = await res.json();
+    const json = await readGatewayJson(res);
     if (!res.ok || !json.success) {
       throw new Error(json.error || `[iyke-storage] Upload failed with status ${res.status}`);
     }
