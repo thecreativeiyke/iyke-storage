@@ -51,7 +51,7 @@ const storage = createStorageClient({
   apiKey: process.env.STORAGE_API_KEY!,
 });
 
-// Upload a user-selected File:
+// Inside a server-side route/action, after receiving the File from the browser:
 async function handleUpload(file: File) {
   const result = await storage.upload(file, {
     folder: "projects",
@@ -118,7 +118,7 @@ npx iyke-storage upload ./screenshot.png --folder brand
 
 - Project API keys belong in server-side environment variables or a secret manager. Never use `NEXT_PUBLIC_*`, `VITE_*`, or another browser-exposed variable for a storage credential.
 - The CLI administrator commands require `STORAGE_ROOT_SECRET`. It must match the Worker's `ROOT_ADMIN_SECRET_V2` secret binding. Do not commit either value.
-- The CLI upload command requires a scoped project key via `--key` or `STORAGE_API_KEY`.
+- The CLI upload command requires a scoped project key. Prefer `STORAGE_API_KEY`; the optional `--key` argument may be exposed in shell history or process listings.
 - New project keys default to read-only access to the `general` folder. Grant write/delete permissions and additional folders explicitly.
 - API keys must be sent in an Authorization Bearer header, not in query strings.
 
