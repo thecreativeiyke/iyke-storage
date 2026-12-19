@@ -77,7 +77,7 @@ Commands:
     Generate a scoped API key (defaults: read-only, general folder)
 
   keys revoke <keyId>
-    Instantly revoke and invalidate an API key worldwide
+    Revoke an API key; KV propagation may delay global enforcement
 
   upload <filePath> [--project <slug>] [--folder <name>] [--key <key>]
     Upload any file directly to Cloudflare R2 via the gateway
