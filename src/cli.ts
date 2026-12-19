@@ -128,7 +128,7 @@ async function listKeys() {
 
 async function createKey(flags: Record<string, any>) {
   const rootSecret = requireEnv("STORAGE_ROOT_SECRET");
-  const project = flags.project;
+  const project = typeof flags.project === "string" ? flags.project.trim().toLowerCase() : flags.project;
   const name = flags.name;
   const permissions = flags.permissions === undefined
     ? ["read"]
