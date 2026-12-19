@@ -37,7 +37,7 @@ jobs:
           fi
       - name: Verify no exposed credentials in generated output
         run: |
-          if grep -R -nE 'ik_root_master_7f8e9a2b1c4d|ik_live_portfolio_master' dist; then
-            echo "An exposed credential literal remains in dist."
+          if grep -R -nE 'ik_(root_master|live_portfolio_master)' src worker dist; then
+            echo "An exposed credential pattern remains in source or build output."
             exit 1
           fi
