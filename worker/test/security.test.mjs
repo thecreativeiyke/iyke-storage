@@ -155,3 +155,82 @@ test("admin list remains usable with an empty key index", async () => {
   const data = await response.json();
   assert.deepEqual(data.keys, []);
 });
+
+test("the legacy x-root-secret header is not accepted", async () => {
+  const env = makeEnv();
+  const response = await request(env, "/v1/admin/keys", {
+    headers: { "x-root-secret": "test-root-secret-not-for-production" },
+  });
+  assert.equal(response.status, 401);
+});
+
+test("a scoped key cannot upload outside its allowed folder", async () => {
+  const env = makeEnv();
+  let writes = 0;
+  env.STORAGE_BUCKET.put = async () => { writes += 1; };
+  const { response, data } = await createKey(env, {
+    permissions: ["write"],
+    allowedFolders: ["images"],
+  });
+  assert.equal(response.status, 201);
+  const upload = await request(env, "/v1/upload", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${data.apiKey}`,
+      "Content-Type": "text/plain",
+      "x-filename": "sample.txt",
+      "x-folder": "private",
+    },
+    body: "test content",
+  });
+  assert.equal(upload.status, 403);
+  assert.equal(writes, 0);
+});
+
+test("a scoped key can upload inside its allowed folder", async () => {
+  const env = makeEnv();
+  let storedKey = null;
+  env.STORAGE_BUCKET.put = async (key) => { storedKey = key; };
+  const { response, data } = await createKey(env, {
+    permissions: ["write"],
+    allowedFolders: ["images"],
+  });
+  assert.equal(response.status, 201);
+  const upload = await request(env, "/v1/upload", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${data.apiKey}`,
+      "Content-Type": "text/plain",
+      "x-filename": "sample.txt",
+      "x-folder": "images",
+    },
+    body: "test content",
+  });
+  assert.equal(upload.status, 201);
+  assert.equal(storedKey, "demo/images/sample.txt");
+});
+
+test("listing rejects path traversal folder values", async () => {
+  const env = makeEnv();
+  const { response, data } = await createKey(env);
+  assert.equal(response.status, 201);
+  const list = await request(env, "/v1/files?folder=images%2F..%2Fprivate", {
+    headers: { Authorization: `Bearer ${data.apiKey}` },
+  });
+  assert.equal(list.status, 400);
+});
+
+test("revoking a valid key removes its authentication record", async () => {
+  const env = makeEnv();
+  const { response, data } = await createKey(env);
+  assert.equal(response.status, 201);
+  const revoke = await request(env, `/v1/admin/keys/${data.key.id}`, {
+    method: "DELETE",
+    headers: { Authorization: "Bearer test-root-secret-not-for-production" },
+  });
+  assert.equal(revoke.status, 200);
+  const use = await request(env, "/v1/files?folder=images", {
+    headers: { Authorization: `Bearer ${data.apiKey}` },
+  });
+  assert.equal(use.status, 401);
+});
