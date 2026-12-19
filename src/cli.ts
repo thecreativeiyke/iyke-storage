@@ -130,25 +130,29 @@ async function createKey(flags: Record<string, any>) {
   const rootSecret = requireEnv("STORAGE_ROOT_SECRET");
   const project = flags.project;
   const name = flags.name;
-  const permissions = flags.permissions
-    ? flags.permissions.split(",").map((p: string) => p.trim()).filter(Boolean)
-    : ["read"];
-  const allowedFolders = flags.folders
-    ? flags.folders.split(",").map((f: string) => f.trim()).filter(Boolean)
-    : ["general"];
+  const permissions = flags.permissions === undefined
+    ? ["read"]
+    : typeof flags.permissions === "string"
+      ? flags.permissions.split(",").map((p: string) => p.trim()).filter(Boolean)
+      : [];
+  const allowedFolders = flags.folders === undefined
+    ? ["general"]
+    : typeof flags.folders === "string"
+      ? flags.folders.split(",").map((f: string) => f.trim().toLowerCase()).filter(Boolean)
+      : [];
   const validPermissions = new Set(["read", "write", "delete"]);
   if (!permissions.length || permissions.some((p: string) => !validPermissions.has(p)) || new Set(permissions).size !== permissions.length) {
     console.error("[iyke-storage] --permissions must contain unique values from: read, write, delete.");
     process.exit(1);
   }
-  if (!allowedFolders.length || allowedFolders.some((f: string) => f !== "*" && !/^[a-z0-9][a-z0-9_-]{0,62}$/i.test(f)) || new Set(allowedFolders).size !== allowedFolders.length) {
+  if (!allowedFolders.length || allowedFolders.some((f: string) => f !== "*" && !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(f)) || new Set(allowedFolders).size !== allowedFolders.length || (allowedFolders.includes("*") && allowedFolders.length !== 1)) {
     console.error("[iyke-storage] --folders must contain valid folder names. Use * only for intentionally unrestricted access.");
     process.exit(1);
   }
   const cdnHost = flags.cdn;
 
-  if (!project) {
-    console.error("❌ Error: --project <slug> is required (e.g. --project iyke-saas)");
+  if (typeof project !== "string" || !/^[a-z0-9][a-z0-9_-]{1,62}$/.test(project.toLowerCase())) {
+    console.error("[iyke-storage] --project must be a 2-63 character slug using letters, numbers, dashes, or underscores.");
     process.exit(1);
   }
   if (!name) {
