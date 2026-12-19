@@ -11,4 +11,5 @@ node_modules
 
 # Generated build output and local tooling
 /dist/
-.wrangler/
+/worker/dist/
+/.wrangler/
