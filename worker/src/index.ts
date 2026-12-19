@@ -79,6 +79,12 @@ const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Max-Age": "86400",
 };
 
+const CDN_CORS_HEADERS: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+  "Access-Control-Max-Age": "86400",
+};
+
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
     status,
@@ -407,13 +413,13 @@ async function handleDelete(env: Env, scope: Scope, key: string): Promise<Respon
 
 async function handleCdn(request: Request, env: Env, encodedKey: string): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") {
-    return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET, HEAD", ...CORS_HEADERS } });
+    return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET, HEAD", ...CDN_CORS_HEADERS } });
   }
   let key: string;
-  try { key = decodeURIComponent(encodedKey); } catch { return new Response("Not Found", { status: 404 }); }
+  try { key = decodeURIComponent(encodedKey); } catch { return new Response("Not Found", { status: 404, headers: CDN_CORS_HEADERS }); }
   const segments = key.split("/");
   if (segments.length < 3 || segments.some((part) => !/^[a-z0-9][a-z0-9._-]{0,254}$/.test(part))) {
-    return new Response("Not Found", { status: 404 });
+    return new Response("Not Found", { status: 404, headers: CDN_CORS_HEADERS });
   }
 
   // HEAD must not retrieve or stream the object's body from R2.
@@ -428,15 +434,14 @@ async function handleCdn(request: Request, env: Env, encodedKey: string): Promis
     responseBody = bodyObject?.body ?? null;
   }
 
-  if (!object) return new Response("Asset Not Found", { status: 404, headers: CORS_HEADERS });
-  const headers = new Headers();
+  if (!object) return new Response("Asset Not Found", { status: 404, headers: CDN_CORS_HEADERS });
+  const headers = new Headers(CDN_CORS_HEADERS);
   object.writeHttpMetadata(headers);
   headers.set("ETag", object.httpEtag);
   headers.set("Cache-Control", "public, max-age=300");
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
   headers.set("Cross-Origin-Resource-Policy", "cross-origin");
-  headers.set("Access-Control-Allow-Origin", "*");
   if (request.headers.get("If-None-Match") === object.httpEtag) {
     return new Response(null, { status: 304, headers });
   }
@@ -529,7 +534,10 @@ const worker = {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
-    if (request.method === "OPTIONS") return new Response(null, { headers: CORS_HEADERS });
+    if (request.method === "OPTIONS") {
+      const headers = path.startsWith("/cdn/") ? CDN_CORS_HEADERS : CORS_HEADERS;
+      return new Response(null, { headers });
+    }
 
     if (path === "/" || path === "/health") {
       return json({ status: "ok", service: "iyke-storage-gateway", version: SERVICE_VERSION });
