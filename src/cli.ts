@@ -12,8 +12,14 @@ import path from "path";
 
 const DEFAULT_GATEWAY = "https://iyke-storage-gateway.iyke-storage-gateway.workers.dev";
 const GATEWAY_URL = process.env.STORAGE_GATEWAY_URL || DEFAULT_GATEWAY;
-const ROOT_SECRET = process.env.STORAGE_ROOT_SECRET || "ik_root_master_7f8e9a2b1c4d";
-const DEV_MASTER_KEY = process.env.STORAGE_API_KEY || "ik_live_portfolio_master";
+function requireEnv(name: string): string {
+  const value = process.env[name]?.trim();
+  if (!value) {
+    console.error(`[iyke-storage] ${name} is required for this command.`);
+    process.exit(1);
+  }
+  return value;
+}
 
 const ARGS = process.argv.slice(2);
 const COMMAND = ARGS[0];
@@ -73,6 +79,7 @@ Examples:
 }
 
 async function listKeys() {
+  const rootSecret = requireEnv("STORAGE_ROOT_SECRET");
   printBanner();
   console.log("🔍 Fetching active keys from Cloudflare KV edge...\n");
 
@@ -80,7 +87,7 @@ async function listKeys() {
     const res = await fetch(`${GATEWAY_URL}/v1/admin/keys`, {
       method: "GET",
       headers: {
-        Authorization: `Bearer ${ROOT_SECRET}`,
+        Authorization: `Bearer ${rootSecret}`,
       },
     });
 
@@ -108,6 +115,7 @@ async function listKeys() {
 }
 
 async function createKey(flags: Record<string, any>) {
+  const rootSecret = requireEnv("STORAGE_ROOT_SECRET");
   const project = flags.project;
   const name = flags.name;
   const permissions = flags.permissions
@@ -132,7 +140,7 @@ async function createKey(flags: Record<string, any>) {
     const res = await fetch(`${GATEWAY_URL}/v1/admin/keys`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${ROOT_SECRET}`,
+        Authorization: `Bearer ${rootSecret}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
@@ -170,6 +178,7 @@ async function createKey(flags: Record<string, any>) {
 }
 
 async function revokeKey(keyId: string) {
+  const rootSecret = requireEnv("STORAGE_ROOT_SECRET");
   if (!keyId) {
     console.error("❌ Error: Key ID is required (e.g. npx iyke-storage keys revoke key_12345)");
     process.exit(1);
@@ -182,7 +191,7 @@ async function revokeKey(keyId: string) {
     const res = await fetch(`${GATEWAY_URL}/v1/admin/keys/${encodeURIComponent(keyId)}`, {
       method: "DELETE",
       headers: {
-        Authorization: `Bearer ${ROOT_SECRET}`,
+        Authorization: `Bearer ${rootSecret}`,
       },
     });
 
@@ -213,7 +222,11 @@ async function uploadFile(filePath: string, flags: Record<string, any>) {
 
   const filename = path.basename(filePath);
   const folder = flags.folder || "general";
-  const apiKey = flags.key || DEV_MASTER_KEY;
+  const apiKey = flags.key || process.env.STORAGE_API_KEY;
+  if (!apiKey) {
+    console.error("[iyke-storage] Provide --key or set STORAGE_API_KEY to a scoped project key.");
+    process.exit(1);
+  }
   const tags = flags.tags || "";
   const alt = flags.alt || `Asset ${filename}`;
 
